@@ -59,6 +59,7 @@ input[type=text]:focus{border-color:var(--accent)}
       <label data-i18n="copyAs">复制为</label><input id="targets" type="text" value="E02,E03,E04" style="width:230px" maxlength="120">
       <span class="badge" id="lenBadge">等长 ✓ 布局零变化</span>
       <label style="margin-left:6px"><input type="checkbox" id="keepOrig" style="vertical-align:middle"> <span data-i18n="keepOrig">同时保留母版原件</span></label>
+      <label style="margin-left:6px"><input type="checkbox" id="strict" checked style="vertical-align:middle"> <span data-i18n="strict">严格边界（避免 E01 误改 E010）</span></label>
     </div>
     <div class="hint" data-i18n-html="targetsHint">多个目标用逗号分隔，也支持范围写法：<b>E02-E06</b>；编号任意（如 H1→H2,H3,H4）。每份目标图纸独立成一套文件夹/文件，打包进同一个 ZIP。</div>
   </div>
@@ -102,6 +103,7 @@ const UI = {
     titleMain: "图纸编号批量复制", titleTool: "工具",
     sub: "纯 HTML / 零依赖 / 双击即用 · 以原编号为母版，一次复制出多份不同编号的图纸（文件夹名、文件名、PDF / DXF / XML / IFC 内部编号全改）",
     masterId: "母版编号", copyAs: "复制为", keepOrig: "同时保留母版原件",
+    strict: "严格边界（避免 E01 误改 E010）",
     targetsHint: "多个目标用逗号分隔，也支持范围写法：<b>E02-E06</b>；编号任意（如 H1→H2,H3,H4）。每份目标图纸独立成一套文件夹/文件，打包进同一个 ZIP。",
     selectTitle: "选择要处理的内容",
     selectHint: "原件不改动，结果打包为 ZIP 下载，解压后即为替换好的文件夹结构",
@@ -118,6 +120,9 @@ const UI = {
     fileHead: "[{i}/{total}] {rel}",
     pdf: "  → {path} | 明文{literal} CID{cid} 降级{fallback} meta{meta}{warn}",
     pdfWarn: "  ⚠ 残留{warn}处",
+    zeroWarn: "  ⚠ 0处替换，请确认",
+    streamErr: "  ⚠ {n}个文本流解压失败",
+    reportTitle: "运行报告 / Run Report",
     dxf: "  → {path} | DXF文本{n}处{skip}{note}",
     dxfSkip: "（已保护 GUID/句柄 {n} 处）",
     xml: "  → {path} | XML文本{n}处{note}",
@@ -145,6 +150,7 @@ const UI = {
     titleMain: "Drawing ID Batch Copier", titleTool: "",
     sub: "Single-file HTML / zero dependencies / double-click to run · Duplicate a master drawing into multiple IDs (folder names, file names, and internal IDs in PDF / DXF / XML / IFC)",
     masterId: "Master ID", copyAs: "Copy as", keepOrig: "Keep original master files",
+    strict: "Strict boundary (avoid E01 matching E010)",
     targetsHint: "Separate multiple targets with commas, or use a range: <b>E02-E06</b>; any ID works (e.g. H1→H2,H3,H4). Every target gets its own folder/file set inside one ZIP.",
     selectTitle: "Select input",
     selectHint: "Originals are never modified. Results are packaged as a ZIP; unzip to get the ready-to-use folder structure.",
@@ -161,6 +167,9 @@ const UI = {
     fileHead: "[{i}/{total}] {rel}",
     pdf: "  → {path} | literal {literal}, CID {cid}, fallback {fallback}, meta {meta}{warn}",
     pdfWarn: "  ⚠ {warn} residual hit(s)",
+    zeroWarn: "  ⚠ 0 replacements, please verify",
+    streamErr: "  ⚠ {n} text stream(s) failed to inflate",
+    reportTitle: "Run Report / 运行报告",
     dxf: "  → {path} | {n} DXF text hit(s){skip}{note}",
     dxfSkip: " ({n} GUID/handle protected)",
     xml: "  → {path} | {n} XML text hit(s){note}",
@@ -425,14 +434,51 @@ function parseCMap(text){
 }
 
 // ===================== 内容替换核心 =====================
-function replaceLiteral(text, oldS, newS, counts){
-  const parts = text.split(oldS);
-  const n = parts.length - 1;
-  if(n){ counts.literal += n; return parts.join(newS); }
+// 严格边界：编号前后不能紧邻字母或数字，避免 E01 误命中 E010；_ / - / . 等分隔符视为边界
+function isAlnum(c){ return (c>=48&&c<=57)||(c>=65&&c<=90)||(c>=97&&c<=122); }
+function boundedAt(s, oldS, i, strict){
+  if(!strict) return true;
+  const p = i>0 ? s.charCodeAt(i-1) : -1;
+  const n = i+oldS.length<s.length ? s.charCodeAt(i+oldS.length) : -1;
+  return !(p>=0 && isAlnum(p)) && !(n>=0 && isAlnum(n));
+}
+function replaceAllBounded(s, oldS, newS, strict){
+  if(!oldS) return {text:s, count:0};
+  if(!strict){
+    const n = s.split(oldS).length - 1;
+    return {text: n ? s.split(oldS).join(newS) : s, count:n};
+  }
+  if(!s.includes(oldS)) return {text:s, count:0};
+  let out="", p=0, count=0;
+  while(true){
+    const i=s.indexOf(oldS,p);
+    if(i<0){ out+=s.slice(p); break; }
+    if(boundedAt(s,oldS,i,true)){ out+=s.slice(p,i)+newS; count++; }
+    else out+=s.slice(p,i+oldS.length);
+    p=i+oldS.length;
+  }
+  return {text:out, count};
+}
+function replaceBoundedBytes(seg, oldB, newB, strict, out){
+  let p=0, n=0;
+  while(true){
+    const j=findBytes(seg,oldB,p);
+    if(j<0){ out.push(seg.subarray(p)); break; }
+    const prev=j>0?seg[j-1]:-1, next=j+oldB.length<seg.length?seg[j+oldB.length]:-1;
+    if(!strict || ((prev<0||!isAlnum(prev)) && (next<0||!isAlnum(next)))){
+      out.push(seg.subarray(p,j), newB); n++;
+    }else out.push(seg.subarray(p,j+oldB.length));
+    p=j+oldB.length;
+  }
+  return n;
+}
+function replaceLiteral(text, oldS, newS, counts, strict){
+  const r = replaceAllBounded(text, oldS, newS, !!strict);
+  if(r.count){ counts.literal += r.count; return r.text; }
   return text;
 }
 
-function cidHasText(text, cmaps, oldS, newS){
+function cidHasText(text, cmaps, oldS, newS, strict){
   const skip = newS || "\u0000";
   for(const m of text.matchAll(/<([0-9A-Fa-f]+)>\s*Tj/g)){
     const hex=m[1]; if(hex.length%4) continue;
@@ -440,22 +486,22 @@ function cidHasText(text, cmaps, oldS, newS){
     for(const cmap of cmaps){
       let d="", ok=true;
       for(const c of cids){ const ch=cmap.get(c); if(ch===undefined){ ok=false; break; } d+=ch; }
-      if(ok && d.split(skip).join("").includes(oldS)) return true;
+      if(ok && replaceAllBounded(d.split(skip).join(""), oldS, "\u0000", !!strict).count) return true;
     }
   }
   return false;
 }
 // 新编号可能包含旧编号（如 E1 -> E15），先剔除新编号再判断残留，避免误报
-function residualHas(text, cmaps, oldS, newS){
+function residualHas(text, cmaps, oldS, newS, strict){
   const skip = newS || "\u0000";
-  if(text.split(skip).join("").includes(oldS)) return true;
-  return cidHasText(text, cmaps, oldS, newS);
+  if(replaceAllBounded(text.split(skip).join(""), oldS, "\u0000", !!strict).count) return true;
+  return cidHasText(text, cmaps, oldS, newS, strict);
 }
 
 function pdfEscape(s){ return s.replace(/([\\()])/g, "\\$1"); }
 
 // Info 字典里的 UTF-16BE 十六进制字符串（如 /Title <FEFF0045...>）
-function replacePdfHexStrings(text, oldS, newS, counts){
+function replacePdfHexStrings(text, oldS, newS, counts, strict){
   return text.replace(/<([0-9A-Fa-f]+)>/g, (full, hex)=>{
     if(hex.length<4 || hex.length%4) return full;
     let body=hex, bom="";
@@ -466,10 +512,12 @@ function replacePdfHexStrings(text, oldS, newS, counts){
       if(code>0xFFFF){ ok=false; break; }
       s+=String.fromCharCode(code);
     }
-    if(!ok || !s.includes(oldS)) return full;
-    const ns=s.split(oldS).join(newS);
+    if(!ok) return full;
+    const r=replaceAllBounded(s, oldS, newS, !!strict);
+    if(!r.count) return full;
+    const ns=r.text;
     let nh=""; for(let i=0;i<ns.length;i++) nh+=ns.charCodeAt(i).toString(16).toUpperCase().padStart(4,"0");
-    counts.hex++;
+    counts.hex += r.count;
     return "<"+bom+nh+">";
   });
 }
@@ -488,7 +536,7 @@ function findFallbackFont(objs){
   return null;
 }
 
-function replaceCID(text, cmaps, oldS, newS, counts, fallbackFont){
+function replaceCID(text, cmaps, oldS, newS, counts, fallbackFont, strict){
   // 匹配 "... /FNT0 12 Tf x y Td <HEX> Tj"
   return text.replace(/(\/([A-Za-z0-9]+)\s+[-\d.]+\s+Tf\s+[-\d.]+\s+[-\d.]+\s+Td\s+)<([0-9A-Fa-f]+)>(\s*Tj)/g,
     (full, prefix, font, hex, suffix) => {
@@ -498,15 +546,17 @@ function replaceCID(text, cmaps, oldS, newS, counts, fallbackFont){
     for(const cmap of cmaps){
       let decoded = "", ok = true;
       for(const c of cids){ const ch = cmap.get(c); if(ch===undefined){ ok=false; break; } decoded += ch; }
-      if(!ok || !decoded.includes(oldS)) continue;
-      const newDecoded = decoded.split(oldS).join(newS);
+      if(!ok) continue;
+      const r = replaceAllBounded(decoded, oldS, newS, !!strict);
+      if(!r.count) continue;
+      const newDecoded = r.text;
       const rev = new Map(); for(const [k,v] of cmap) if(!rev.has(v)) rev.set(v,k);
       let newHex = "", ok2 = true;
       for(const ch of newDecoded){ const c = rev.get(ch); if(c===undefined){ ok2=false; break; } newHex += c.toString(16).toUpperCase().padStart(4,"0"); }
-      if(ok2){ counts.cid++; return prefix + "<" + newHex + ">" + suffix; }
+      if(ok2){ counts.cid += r.count; return prefix + "<" + newHex + ">" + suffix; }
       // 子集字体缺新字形 -> 降级为完整字体明文绘制（视觉一致，支持任意字符）
       if(fallbackFont){
-        counts.fallback++;
+        counts.fallback += r.count;
         return prefix.replace("/"+font, "/"+fallbackFont) + "(" + pdfEscape(newDecoded) + ")" + suffix;
       }
     }
@@ -554,6 +604,7 @@ async function parsePDF(bytes){
   }
   // 预解压 + 预转字符串（只做一次）
   const streams = new Map();
+  let streamErr = 0;
   for(const num of target){
     const o = objs.get(num);
     if(!o || o.streamStart<0) continue;
@@ -562,7 +613,7 @@ async function parsePDF(bytes){
       raw = o.dict.Filter === "FlateDecode"
         ? await inflate(bytes.subarray(o.streamStart, o.streamEnd))
         : bytes.subarray(o.streamStart, o.streamEnd);
-    }catch(e){ continue; }
+    }catch(e){ streamErr++; continue; }
     if(raw.length > 12*1024*1024) continue;
     if(!bytesHasAny(raw, ["Tj", "TJ", "xmpmeta"])) continue;
     streams.set(num, {o, text:b2s(raw)});
@@ -573,13 +624,13 @@ async function parsePDF(bytes){
     infoText = b2s(bytes.subarray(map.get(trailer.Info), infoObj.objEnd));
   }
   const idMatch = b2s(bytes.subarray(Math.max(0,bytes.length-2048))).match(/\/ID\s*\[[^\]]*\]/);
-  return {bytes, map, xrefOffset, trailer, cmaps, streams, infoText,
+  return {bytes, map, xrefOffset, trailer, cmaps, streams, infoText, streamErr,
           fallbackFont:findFallbackFont(objs), idText: idMatch ? idMatch[0] : ""};
 }
 
-async function renderVariant(ctx, oldS, newS){
-  const {bytes, map, xrefOffset, trailer, cmaps, streams, infoText, fallbackFont, idText} = ctx;
-  const changed = {literal:0, cid:0, fallback:0, meta:0, warn:0};
+async function renderVariant(ctx, oldS, newS, strict){
+  const {bytes, map, xrefOffset, trailer, cmaps, streams, infoText, fallbackFont, idText, streamErr} = ctx;
+  const changed = {literal:0, cid:0, fallback:0, meta:0, warn:0, streamErr:streamErr||0};
   const newObjBytes = [];
   const newXref = new Map();
   const addObj = (num, data) => {
@@ -591,19 +642,20 @@ async function renderVariant(ctx, oldS, newS){
     const o = s.o;
     let txt = s.text, orig = txt;
     const c0 = {literal:0, cid:0, fallback:0};
-    txt = replaceLiteral(txt, oldS, newS, c0);
-    txt = replaceCID(txt, cmaps, oldS, newS, c0, fallbackFont);
+    txt = replaceLiteral(txt, oldS, newS, c0, strict);
+    txt = replaceCID(txt, cmaps, oldS, newS, c0, fallbackFont, strict);
     if(txt === orig){
-      if(cidHasText(orig, cmaps, oldS, newS)) changed.warn++;
+      if(cidHasText(orig, cmaps, oldS, newS, strict)) changed.warn++;
       continue;
     }
     changed.literal += c0.literal; changed.cid += c0.cid; changed.fallback += c0.fallback;
     if(/<x:xmpmeta|<\?xpacket/.test(txt) || o.dict.Type === "Metadata" || num === trailer.Info) changed.meta++;
-    if(residualHas(txt, cmaps, oldS, newS)) changed.warn++;
+    if(residualHas(txt, cmaps, oldS, newS, strict)) changed.warn++;
 
     const newRaw = s2b(txt);
     const outStream = o.dict.Filter === "FlateDecode" ? await deflate(newRaw) : newRaw;
-    let dictText = o.dictText.replace(/\/Length\s+\d+\s+\d+\s+R/, "/Length " + outStream.length);
+    // 同时覆盖直接 /Length 1234 与间接 /Length 12 0 R 两种写法
+    let dictText = o.dictText.replace(/\/Length\s+\d+(?:\s+\d+\s+R)?/, "/Length " + outStream.length);
     if(!/\/Length\s/.test(dictText)) dictText = dictText + " /Length " + outStream.length;
     addObj(num, concatBytes([
       s2b(`${num} 0 obj\n<<`), s2b(dictText), s2b(">>\nstream\n"),
@@ -614,8 +666,8 @@ async function renderVariant(ctx, oldS, newS){
   // Info 字典（/Title 等 UTF-16BE 十六进制或明文字符串）
   if(trailer.Info && infoText){
     const cInfo = {literal:0, hex:0};
-    let newInfoText = replaceLiteral(infoText, oldS, newS, cInfo);
-    newInfoText = replacePdfHexStrings(newInfoText, oldS, newS, cInfo);
+    let newInfoText = replaceLiteral(infoText, oldS, newS, cInfo, strict);
+    newInfoText = replacePdfHexStrings(newInfoText, oldS, newS, cInfo, strict);
     if(newInfoText !== infoText){
       addObj(trailer.Info, concatBytes([s2b(newInfoText), s2b("\nendobj\n")]));
       changed.meta++; changed.literal += cInfo.literal; changed.hex = cInfo.hex;
@@ -645,7 +697,7 @@ async function replacePDF(bytes, oldS, newS){
 // ===================== DXF：字节级 ASCII 替换（保留 ANSI_1252 编码与 CRLF） =====================
 // DXF 是 group code / value 成对行；只替换文本 value 行，跳过 GUID 与句柄组码，
 // 避免误伤 $VERSIONGUID（如 {FAEB1C32-E019-...}）和实体句柄引用。
-function replaceDxfBytes(bytes, oldS, newS){
+function replaceDxfBytes(bytes, oldS, newS, strict){
   const oldB = s2b(oldS), newB = s2b(newS);
   if(!oldB.length || oldB.some(c=>c>127) || newB.some(c=>c>127))
     return {bytes, changed:{dxf:0, skip:0, note:"DXF supports ASCII IDs only"}};
@@ -664,21 +716,16 @@ function replaceDxfBytes(bytes, oldS, newS){
     const line = bytes.subarray(pos, end), eol = bytes.subarray(end, eolEnd);
     if(lineIdx % 2 === 0){
       lastCode = 0; lastCodeOk = true;
-      for(let i=0;i<line.length;i++){
+      let s0 = 0; while(s0 < line.length && (line[s0]===32 || line[s0]===9)) s0++; // Tekla 组码带前导空格
+      if(s0 === line.length) lastCodeOk = false;
+      for(let i=s0;i<line.length;i++){
         const c=line[i]; if(c<48||c>57){ lastCodeOk=false; break; }
         lastCode = lastCode*10 + (c-48);
       }
     }else if(line.length){
       const hasOld = findBytes(line, oldB) >= 0;
       if(hasOld && !(lastCodeOk && HANDLE_CODES.has(lastCode)) && !GUID.test(b2s(line).trim())){
-        let p=0; const parts=[];
-        while(true){
-          const j = findBytes(line, oldB, p);
-          if(j < 0){ parts.push(line.subarray(p)); break; }
-          parts.push(line.subarray(p, j), newB);
-          count++; p = j + oldB.length;
-        }
-        for(const q of parts) out.push(q);
+        count += replaceBoundedBytes(line, oldB, newB, !!strict, out);
         out.push(eol);
         pos = eolEnd; lineIdx++;
         continue;
@@ -693,21 +740,14 @@ function replaceDxfBytes(bytes, oldS, newS){
 
 // ===================== XML：字节级 ASCII 替换（保留 iso-8859-1 / UTF-8 编码与 CRLF） =====================
 // 只替换标签间文本与属性值，跳过标签名，并保护 GUID 值
-function replaceXmlBytes(bytes, oldS, newS){
+function replaceXmlBytes(bytes, oldS, newS, strict){
   const oldB = s2b(oldS), newB = s2b(newS);
   if(!oldB.length || oldB.some(c=>c>127) || newB.some(c=>c>127))
     return {bytes, changed:{xml:0, note:"XML supports ASCII IDs only"}};
   const GUID = /^\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\}$/;
   function replSeg(seg, out){
-    if(GUID.test(b2s(seg).trim())) return 0;
-    let p=0, n=0;
-    while(true){
-      const j=findBytes(seg, oldB, p);
-      if(j<0){ out.push(seg.subarray(p)); break; }
-      out.push(seg.subarray(p,j), newB);
-      n++; p=j+oldB.length;
-    }
-    return n;
+    if(GUID.test(b2s(seg).trim())){ out.push(seg); return 0; }
+    return replaceBoundedBytes(seg, oldB, newB, !!strict, out);
   }
   const out=[]; let count=0, i=0;
   while(i<bytes.length){
@@ -738,7 +778,7 @@ function replaceXmlBytes(bytes, oldS, newS){
 
 // ===================== IFC (STEP Part 21)：字节级 ASCII 替换 =====================
 // 只替换单引号字符串字面量内的编号，跳过 22 位 GlobalId GUID，保留原编码与 CRLF
-function replaceIfcBytes(bytes, oldS, newS){
+function replaceIfcBytes(bytes, oldS, newS, strict){
   const oldB = s2b(oldS), newB = s2b(newS);
   if(!oldB.length || oldB.some(c=>c>127) || newB.some(c=>c>127))
     return {bytes, changed:{ifc:0, skip:0, note:"IFC supports ASCII IDs only"}};
@@ -755,13 +795,7 @@ function replaceIfcBytes(bytes, oldS, newS){
       const hasOld = findBytes(seg,oldB)>=0;
       if(hasOld && !GUID.test(b2s(seg))){
         out.push(bytes.subarray(i,i+1));
-        let p=0;
-        while(true){
-          const k=findBytes(seg,oldB,p);
-          if(k<0){ out.push(seg.subarray(p)); break; }
-          out.push(seg.subarray(p,k), newB);
-          count++; p=k+oldB.length;
-        }
+        count += replaceBoundedBytes(seg, oldB, newB, !!strict, out);
         if(j<bytes.length) out.push(bytes.subarray(j,j+1));
         i = j<bytes.length ? j+1 : j;
       }else{
@@ -781,27 +815,28 @@ function replaceIfcBytes(bytes, oldS, newS){
 const WORKER_FNS = [
   b2s, s2b, concatBytes, findBytes, bytesHasAny, withTimeout, inflate, deflate,
   parseTrailerDict, parseObjectAt, buildXref, parseCMap, pdfEscape,
+  isAlnum, boundedAt, replaceAllBounded, replaceBoundedBytes,
   replacePdfHexStrings, replaceLiteral, cidHasText, residualHas,
   findFallbackFont, replaceCID, parsePDF, renderVariant, replaceDxfBytes, replaceXmlBytes, replaceIfcBytes
 ];
 const WORKER_SRC = WORKER_FNS.map(f => f.toString()).join("\n") + `
 self.onmessage = async (e) => {
-  const {id, op, buf, ctx, oldS, newS} = e.data;
+  const {id, op, buf, ctx, oldS, newS, strict} = e.data;
   try {
     if (op === "parse") {
       const parsed = await parsePDF(new Uint8Array(buf));
       self.postMessage({id, ok:true, parsed});
     } else if (op === "render") {
-      const r = await renderVariant(ctx, oldS, newS);
+      const r = await renderVariant(ctx, oldS, newS, strict);
       self.postMessage({id, ok:true, out:r.bytes, changed:r.changed});
     } else if (op === "dxf") {
-      const r = replaceDxfBytes(new Uint8Array(buf), oldS, newS);
+      const r = replaceDxfBytes(new Uint8Array(buf), oldS, newS, strict);
       self.postMessage({id, ok:true, out:r.bytes, changed:r.changed});
     } else if (op === "xml") {
-      const r = replaceXmlBytes(new Uint8Array(buf), oldS, newS);
+      const r = replaceXmlBytes(new Uint8Array(buf), oldS, newS, strict);
       self.postMessage({id, ok:true, out:r.bytes, changed:r.changed});
     } else if (op === "ifc") {
-      const r = replaceIfcBytes(new Uint8Array(buf), oldS, newS);
+      const r = replaceIfcBytes(new Uint8Array(buf), oldS, newS, strict);
       self.postMessage({id, ok:true, out:r.bytes, changed:r.changed});
     } else {
       throw new Error("Unknown operation " + op);
@@ -902,6 +937,7 @@ async function processFiles(fileList, isDir){
   const oldS = $("old").value.trim();
   const targets = parseTargets($("targets").value);
   const keepOrig = $("keepOrig").checked;
+  const strict = $("strict").checked;
   if(!oldS){ log(t("noOld"),"err"); return; }
   if(!targets.length){ log(t("noTargets"),"err"); return; }
   if(typeof DecompressionStream === "undefined" || typeof CompressionStream === "undefined" || typeof Worker === "undefined"){
@@ -941,37 +977,46 @@ async function processFiles(fileList, isDir){
       const ctx = parsed ? parsed.parsed : null;
       for(const newId of targets){
         if(stopFlag) break;
-        const newPath = parts.map(seg => seg.split(oldS).join(newId)).join("/");
+        const newPath = parts.map(seg => replaceAllBounded(seg, oldS, newId, strict).text).join("/");
         if(isPdf){
-          const res = await callWorker({op:"render", ctx, oldS, newS:newId}, 60000);
+          const res = await callWorker({op:"render", ctx, oldS, newS:newId, strict}, 60000);
           if(!res.ok) throw new Error(res.error);
           results.push({path:newPath, data:res.out});
           const c=res.changed;
-          log(t("pdf", {path:newPath, literal:c.literal, cid:c.cid, fallback:c.fallback, meta:c.meta,
-                        warn: c.warn ? t("pdfWarn", {warn:c.warn}) : ""}), c.warn ? "warn" : "ok");
+          const zero = (c.literal+c.cid+c.fallback+c.meta)===0;
+          const extra = (c.warn ? t("pdfWarn", {warn:c.warn}) : "") +
+                        (c.streamErr ? t("streamErr", {n:c.streamErr}) : "") +
+                        (zero ? t("zeroWarn") : "");
+          log(t("pdf", {path:newPath, literal:c.literal, cid:c.cid, fallback:c.fallback, meta:c.meta, warn:extra}),
+              (c.warn || c.streamErr || zero) ? "warn" : "ok");
         }else if(isDxf){
-          const res = await callWorker({op:"dxf", buf:buf.slice(), oldS, newS:newId}, 60000);
+          const res = await callWorker({op:"dxf", buf:buf.slice(), oldS, newS:newId, strict}, 60000);
           if(!res.ok) throw new Error(res.error);
           results.push({path:newPath, data:res.out});
           const c=res.changed;
-          log(t("dxf", {path:newPath, n:c.dxf,
-                        skip: c.skip ? t("dxfSkip", {n:c.skip}) : "",
-                        note: c.note ? t("note", {note:c.note}) : ""}), c.note ? "warn" : "ok");
+          const extra = (c.skip ? t("dxfSkip", {n:c.skip}) : "") +
+                        (c.note ? t("note", {note:c.note}) : "") +
+                        (c.dxf===0 && !c.note ? t("zeroWarn") : "");
+          log(t("dxf", {path:newPath, n:c.dxf, skip:extra, note:""}),
+              (c.note || c.dxf===0) ? "warn" : "ok");
         }else if(isXml){
-          const res = await callWorker({op:"xml", buf:buf.slice(), oldS, newS:newId}, 60000);
+          const res = await callWorker({op:"xml", buf:buf.slice(), oldS, newS:newId, strict}, 60000);
           if(!res.ok) throw new Error(res.error);
           results.push({path:newPath, data:res.out});
           const c=res.changed;
-          log(t("xml", {path:newPath, n:c.xml,
-                        note: c.note ? t("note", {note:c.note}) : ""}), c.note ? "warn" : "ok");
+          const extra = (c.note ? t("note", {note:c.note}) : "") +
+                        (c.xml===0 && !c.note ? t("zeroWarn") : "");
+          log(t("xml", {path:newPath, n:c.xml, note:extra}), (c.note || c.xml===0) ? "warn" : "ok");
         }else if(isIfc){
-          const res = await callWorker({op:"ifc", buf:buf.slice(), oldS, newS:newId}, 60000);
+          const res = await callWorker({op:"ifc", buf:buf.slice(), oldS, newS:newId, strict}, 60000);
           if(!res.ok) throw new Error(res.error);
           results.push({path:newPath, data:res.out});
           const c=res.changed;
-          log(t("ifc", {path:newPath, n:c.ifc,
-                        skip: c.skip ? t("ifcSkip", {n:c.skip}) : "",
-                        note: c.note ? t("note", {note:c.note}) : ""}), c.note ? "warn" : "ok");
+          const extra = (c.skip ? t("ifcSkip", {n:c.skip}) : "") +
+                        (c.note ? t("note", {note:c.note}) : "") +
+                        (c.ifc===0 && !c.note ? t("zeroWarn") : "");
+          log(t("ifc", {path:newPath, n:c.ifc, skip:extra, note:""}),
+              (c.note || c.ifc===0) ? "warn" : "ok");
         }else{
           results.push({path:newPath, data:buf});
           if(newPath!==rel) log(`  → ${newPath}`, "mut");
@@ -991,6 +1036,19 @@ async function processFiles(fileList, isDir){
   }finally{
     $("btnStop").disabled = true;
     log(t("done", {ok, out:outCount, pdf:pdfCount, dxf:dxfCount, xml:xmlCount, ifc:ifcCount, targets:targets.length, fail}), fail?"warn":"ok");
+    if(results.length){
+      const report = [
+        t("reportTitle"),
+        "==========================================",
+        "Time: " + new Date().toISOString(),
+        "Master ID: " + oldS + "  ->  Targets: " + targets.join(", "),
+        "Strict boundary: " + (strict ? "ON" : "OFF") + "  |  Keep originals: " + (keepOrig ? "ON" : "OFF"),
+        "Source files: " + ok + "  |  Output files: " + outCount + "  |  Failed: " + fail,
+        "",
+        $("log").innerText
+      ].join("\r\n");
+      results.push({path:"run-report.txt", data:enc.encode(report)});
+    }
     $("btnZip").disabled = results.length===0;
   }
 }
