@@ -1,0 +1,1033 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>图纸编号批量复制工具（纯 HTML 离线版）</title>
+<style>
+:root{
+  --bg:#0d1017; --panel:#161b25; --panel2:#1d2432; --border:#2b3446;
+  --text:#e6ecf5; --muted:#8b98ad; --accent:#38bdf8; --ok:#4ade80; --warn:#fbbf24; --err:#f87171;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.6 "Segoe UI","Microsoft YaHei",sans-serif;padding:28px}
+.wrap{max-width:1000px;margin:0 auto}
+h1{margin:0 0 6px;font-size:22px;letter-spacing:.3px}
+h1 span{color:var(--accent)}
+.sub{color:var(--muted);margin-bottom:20px;font-size:13px}
+.card{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:18px 20px;margin-bottom:16px}
+.row{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+label{color:var(--muted);font-size:13px}
+input[type=text]{background:var(--panel2);border:1px solid var(--border);color:var(--text);
+  border-radius:8px;padding:8px 12px;width:110px;font:600 15px Consolas,monospace;outline:none}
+input[type=text]:focus{border-color:var(--accent)}
+.btn{background:var(--accent);color:#06121c;border:0;border-radius:8px;padding:10px 18px;
+  font:600 14px "Microsoft YaHei",sans-serif;cursor:pointer;transition:.15s}
+.btn:hover{filter:brightness(1.1)}
+.btn.ghost{background:var(--panel2);color:var(--text);border:1px solid var(--border)}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.hint{color:var(--muted);font-size:12px;margin-top:10px}
+.drop{border:2px dashed var(--border);border-radius:12px;padding:34px;text-align:center;
+  color:var(--muted);transition:.2s;cursor:pointer;background:var(--panel)}
+.drop.over{border-color:var(--accent);background:#12202e;color:var(--text)}
+.drop b{color:var(--accent)}
+#log{background:#0a0d13;border:1px solid var(--border);border-radius:10px;padding:12px 14px;
+  height:300px;overflow:auto;font:12px/1.7 Consolas,"Microsoft YaHei",monospace;white-space:pre-wrap}
+.ok{color:var(--ok)} .warn{color:var(--warn)} .err{color:var(--err)} .mut{color:var(--muted)}
+.badge{display:inline-block;padding:1px 7px;border-radius:5px;background:var(--panel2);
+  border:1px solid var(--border);color:var(--muted);font-size:11px;margin-left:6px}
+.top{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.header{flex-wrap:nowrap;align-items:flex-start}
+.header>div:first-child{min-width:0;flex:1}
+.langsw{flex-shrink:0}
+.langsw .btn{padding:7px 14px;font-size:13px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top header" style="margin-bottom:20px">
+    <div>
+      <h1><span data-i18n="titleMain">图纸编号批量复制</span> <span data-i18n="titleTool">工具</span></h1>
+      <div class="sub" data-i18n="sub" style="margin-bottom:0">纯 HTML / 零依赖 / 双击即用 · 以原编号为母版，一次复制出多份不同编号的图纸（文件夹名、文件名、PDF / DXF / XML / IFC 内部编号全改）</div>
+    </div>
+    <div class="langsw"><button class="btn ghost" id="btnLang" title="Switch language">English</button></div>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <label data-i18n="masterId">母版编号</label><input id="old" type="text" value="E01" maxlength="16">
+      <label data-i18n="copyAs">复制为</label><input id="targets" type="text" value="E02,E03,E04" style="width:230px" maxlength="120">
+      <span class="badge" id="lenBadge">等长 ✓ 布局零变化</span>
+      <label style="margin-left:6px"><input type="checkbox" id="keepOrig" style="vertical-align:middle"> <span data-i18n="keepOrig">同时保留母版原件</span></label>
+    </div>
+    <div class="hint" data-i18n-html="targetsHint">多个目标用逗号分隔，也支持范围写法：<b>E02-E06</b>；编号任意（如 H1→H2,H3,H4）。每份目标图纸独立成一套文件夹/文件，打包进同一个 ZIP。</div>
+  </div>
+
+  <div class="card">
+    <div class="top" style="margin-bottom:14px">
+      <div><b data-i18n="selectTitle">选择要处理的内容</b><div class="hint" style="margin:2px 0 0" data-i18n="selectHint">原件不改动，结果打包为 ZIP 下载，解压后即为替换好的文件夹结构</div></div>
+      <div class="row">
+        <button class="btn" id="btnDir" data-i18n="btnDir">选择整个文件夹</button>
+        <button class="btn ghost" id="btnFiles" data-i18n="btnFiles">选择多个 PDF / DXF / XML / IFC</button>
+        <input type="file" id="inDir" webkitdirectory directory multiple hidden>
+        <input type="file" id="inFiles" accept=".pdf,.dxf,.xml,.ifc" multiple hidden>
+      </div>
+    </div>
+    <div class="drop" id="drop" data-i18n-html="drop">把 PDF、DXF、XML 或 IFC 文件拖到这里，或 <b>点击选择</b></div>
+    <div class="hint" data-i18n="formatHint">支持 PDF（明文 + CID 编码 + 属性标题）、DXF（属性文本/TEXT/MTEXT/图层块名，跳过 GUID 与句柄）、XML（BOM 文本节点与属性值）、IFC（STEP 字符串，跳过 22 位 GlobalId）；均保留原编码与行尾。浏览器安全限制：无法原地覆盖磁盘文件，输出为 ZIP 副本。</div>
+  </div>
+
+  <div class="card">
+    <div class="top" style="margin-bottom:10px">
+      <b data-i18n="logTitle">处理日志</b>
+      <div class="row">
+        <button class="btn ghost" id="btnStop" disabled data-i18n="btnStop">停止</button>
+        <button class="btn" id="btnZip" disabled data-i18n="btnZip">下载结果 ZIP</button>
+      </div>
+    </div>
+    <div id="log"></div>
+  </div>
+</div>
+
+<script>
+"use strict";
+// ===================== 工具函数 =====================
+const $ = id => document.getElementById(id);
+const enc = new TextEncoder(), dec = new TextDecoder("utf-8");
+
+// ===================== 中英双语 (i18n) =====================
+const UI = {
+  zh: {
+    docTitle: "图纸编号批量复制工具（纯 HTML 离线版）",
+    titleMain: "图纸编号批量复制", titleTool: "工具",
+    sub: "纯 HTML / 零依赖 / 双击即用 · 以原编号为母版，一次复制出多份不同编号的图纸（文件夹名、文件名、PDF / DXF / XML / IFC 内部编号全改）",
+    masterId: "母版编号", copyAs: "复制为", keepOrig: "同时保留母版原件",
+    targetsHint: "多个目标用逗号分隔，也支持范围写法：<b>E02-E06</b>；编号任意（如 H1→H2,H3,H4）。每份目标图纸独立成一套文件夹/文件，打包进同一个 ZIP。",
+    selectTitle: "选择要处理的内容",
+    selectHint: "原件不改动，结果打包为 ZIP 下载，解压后即为替换好的文件夹结构",
+    btnDir: "选择整个文件夹", btnFiles: "选择多个 PDF / DXF / XML / IFC",
+    drop: "把 PDF、DXF、XML 或 IFC 文件拖到这里，或 <b>点击选择</b>",
+    formatHint: "支持 PDF（明文 + CID 编码 + 属性标题）、DXF（属性文本/TEXT/MTEXT/图层块名，跳过 GUID 与句柄）、XML（BOM 文本节点与属性值）、IFC（STEP 字符串，跳过 22 位 GlobalId）；均保留原编码与行尾。浏览器安全限制：无法原地覆盖磁盘文件，输出为 ZIP 副本。",
+    logTitle: "处理日志", btnStop: "停止", btnStopped: "已停止", btnZip: "下载结果 ZIP",
+    noOld: "母版编号不能为空",
+    noTargets: "请填写至少一个目标编号（逗号分隔或 E02-E06）",
+    noApi: "⚠ 当前浏览器不支持必需的 Web API，请改用 Chrome / Edge 90+ 或 Firefox 113+",
+    start: "开始处理 {n} 个文件：{old} → {targets}（预计输出 {out} 份）",
+    manyHint: "提示：份数较多，日志会逐份滚动；想更快可把目标分批（如 E2-E8、E9-E15）",
+    stopped: "已手动停止，已完成部分仍可下载 ZIP",
+    fileHead: "[{i}/{total}] {rel}",
+    pdf: "  → {path} | 明文{literal} CID{cid} 降级{fallback} meta{meta}{warn}",
+    pdfWarn: "  ⚠ 残留{warn}处",
+    dxf: "  → {path} | DXF文本{n}处{skip}{note}",
+    dxfSkip: "（已保护 GUID/句柄 {n} 处）",
+    xml: "  → {path} | XML文本{n}处{note}",
+    ifc: "  → {path} | IFC文本{n}处{skip}{note}",
+    ifcSkip: "（已保护 GlobalId {n} 处）",
+    note: "  ⚠ {note}",
+    err: "[错误] {rel}: {msg}（已跳过，继续下一个）",
+    fatal: "[严重错误] {msg}（已中断，已完成部分仍可下载 ZIP）",
+    done: "\n完成：源文件 {ok} 个 → 输出 {out} 份（母版 PDF {pdf} + DXF {dxf} + XML {xml} + IFC {ifc} 个 × {targets} 个编号），失败 {fail}。点击「下载结果 ZIP」。",
+    workerErr: "[Worker异常] {msg}",
+    workerRestart: "已重启",
+    timeout: "处理超时({s}s)，已跳过该文件",
+    zipPacking: "正在打包 ZIP…",
+    zipStarted: "ZIP 已开始下载",
+    zipFail: "打包失败：{msg}",
+    lenEmpty: "请填写目标编号",
+    lenBad: "不等长: {list} ({a}字) 可能错位",
+    lenOk: "等长 ✓ 布局零变化 ({n}个目标)",
+    asciiDxf: "DXF 仅支持 ASCII 编号",
+    asciiXml: "XML 仅支持 ASCII 编号",
+    asciiIfc: "IFC 仅支持 ASCII 编号"
+  },
+  en: {
+    docTitle: "Drawing ID Batch Copier (Offline HTML)",
+    titleMain: "Drawing ID Batch Copier", titleTool: "",
+    sub: "Single-file HTML / zero dependencies / double-click to run · Duplicate a master drawing into multiple IDs (folder names, file names, and internal IDs in PDF / DXF / XML / IFC)",
+    masterId: "Master ID", copyAs: "Copy as", keepOrig: "Keep original master files",
+    targetsHint: "Separate multiple targets with commas, or use a range: <b>E02-E06</b>; any ID works (e.g. H1→H2,H3,H4). Every target gets its own folder/file set inside one ZIP.",
+    selectTitle: "Select input",
+    selectHint: "Originals are never modified. Results are packaged as a ZIP; unzip to get the ready-to-use folder structure.",
+    btnDir: "Select Folder", btnFiles: "Select PDF / DXF / XML / IFC Files",
+    drop: "Drop PDF, DXF, XML or IFC files here, or <b>browse</b>",
+    formatHint: "PDF (plain text + CID-encoded text + document title), DXF (attributes / TEXT / MTEXT / layer & block names; GUIDs and handles protected), XML (BOM text nodes & attribute values), IFC (STEP strings; 22-char GlobalIds protected). Original encoding and line endings are preserved. Browser sandbox prevents overwriting files in place, so output is delivered as a ZIP copy.",
+    logTitle: "Processing Log", btnStop: "Stop", btnStopped: "Stopped", btnZip: "Download Result ZIP",
+    noOld: "Master ID cannot be empty",
+    noTargets: "Enter at least one target ID (comma separated or E02-E06)",
+    noApi: "⚠ Required Web APIs unavailable. Use Chrome / Edge 90+ or Firefox 113+.",
+    start: "Processing {n} file(s): {old} → {targets} (expected output: {out} file(s))",
+    manyHint: "Tip: Many outputs — progress scrolls per file. For faster runs, split targets (e.g. E2-E8, E9-E15).",
+    stopped: "Stopped manually. Completed files are still available in the ZIP.",
+    fileHead: "[{i}/{total}] {rel}",
+    pdf: "  → {path} | literal {literal}, CID {cid}, fallback {fallback}, meta {meta}{warn}",
+    pdfWarn: "  ⚠ {warn} residual hit(s)",
+    dxf: "  → {path} | {n} DXF text hit(s){skip}{note}",
+    dxfSkip: " ({n} GUID/handle protected)",
+    xml: "  → {path} | {n} XML text hit(s){note}",
+    ifc: "  → {path} | {n} IFC text hit(s){skip}{note}",
+    ifcSkip: " ({n} GlobalId(s) protected)",
+    note: "  ⚠ {note}",
+    err: "[Error] {rel}: {msg} (skipped, continuing)",
+    fatal: "[Fatal] {msg} (aborted; completed files are still available in the ZIP)",
+    done: "\nDone: {ok} source file(s) → {out} output(s) ({pdf} PDF + {dxf} DXF + {xml} XML + {ifc} IFC master(s) × {targets} target ID(s)), {fail} failed. Click \"Download Result ZIP\".",
+    workerErr: "[Worker error] {msg}",
+    workerRestart: "restarted",
+    timeout: "Processing timed out ({s}s), file skipped",
+    zipPacking: "Building ZIP…",
+    zipStarted: "ZIP download started",
+    zipFail: "ZIP failed: {msg}",
+    lenEmpty: "Enter target IDs",
+    lenBad: "Length mismatch: {list} ({a} chars) may misalign",
+    lenOk: "Same length ✓ no layout shift ({n} target(s))",
+    asciiDxf: "DXF supports ASCII IDs only",
+    asciiXml: "XML supports ASCII IDs only",
+    asciiIfc: "IFC supports ASCII IDs only"
+  }
+};
+let LANG = "zh";
+function t(key, vars){
+  const s = (UI[LANG] && UI[LANG][key]) || UI.zh[key] || key;
+  if(!vars) return s;
+  return s.replace(/\{(\w+)\}/g, (m,k)=> (k in vars ? vars[k] : m));
+}
+function applyLang(lang){
+  LANG = (lang === "en") ? "en" : "zh";
+  document.documentElement.lang = LANG === "zh" ? "zh-CN" : "en";
+  document.title = UI[LANG].docTitle;
+  for(const el of document.querySelectorAll("[data-i18n]")){
+    const v = UI[LANG][el.dataset.i18n]; if(v !== undefined) el.textContent = v;
+  }
+  for(const el of document.querySelectorAll("[data-i18n-html]")){
+    const v = UI[LANG][el.dataset.i18nHtml]; if(v !== undefined) el.innerHTML = v;
+  }
+  $("btnLang").textContent = LANG === "zh" ? "English" : "中文";
+  $("btnLang").title = LANG === "zh" ? "Switch to English" : "切换到中文";
+  if(!$("btnStop").disabled) $("btnStop").textContent = stopFlag ? t("btnStopped") : t("btnStop");
+  checkLen();
+  try{ localStorage.setItem("drawing_copier_lang", LANG); }catch(e){}
+}
+$("btnLang").onclick = ()=>applyLang(LANG === "zh" ? "en" : "zh");
+(function initLang(){
+  let saved = "";
+  try{ saved = localStorage.getItem("drawing_copier_lang") || ""; }catch(e){}
+  const nav = (navigator.language || "").toLowerCase();
+  applyLang(saved || (nav.startsWith("zh") ? "zh" : "en"));
+})();
+function log(msg, cls="") {
+  const el = document.createElement("div");
+  if (cls) el.className = cls;
+  el.textContent = msg;
+  $("log").appendChild(el);
+  $("log").scrollTop = $("log").scrollHeight;
+}
+function b2s(b){
+  let s="";
+  for(let i=0;i<b.length;i+=8192) s+=String.fromCharCode.apply(null, b.subarray(i, i+8192));
+  return s;
+}
+function s2b(s){ const a=new Uint8Array(s.length); for(let i=0;i<s.length;i++) a[i]=s.charCodeAt(i); return a; }
+function concatBytes(arr){
+  let n=0; for(const a of arr) n+=a.length;
+  const o=new Uint8Array(n); let p=0; for(const a of arr){ o.set(a,p); p+=a.length; } return o;
+}
+function findBytes(hay, needle, from=0){
+  if(needle.length===0) return from;
+  outer: for(let i=from; i<=hay.length-needle.length; i++){
+    for(let j=0;j<needle.length;j++) if(hay[i+j]!==needle[j]) continue outer;
+    return i;
+  }
+  return -1;
+}
+function bytesHasAny(b, list){
+  for(const s of list) if(findBytes(b, s2b(s)) >= 0) return true;
+  return false;
+}
+function yieldUI(){ return new Promise(r=>setTimeout(r, 0)); }
+function withTimeout(p, ms, label){
+  return Promise.race([p, new Promise((_,rej)=>setTimeout(()=>rej(new Error(label+" timeout ("+ms+"ms)")), ms))]);
+}
+
+// 用 pipeThrough 处理背压，避免大流下 write()/close() 死锁
+async function inflate(data){
+  if(typeof DecompressionStream === "undefined") throw new Error("Browser does not support DecompressionStream");
+  const stream = new Blob([data]).stream().pipeThrough(new DecompressionStream("deflate"));
+  return new Uint8Array(await withTimeout(new Response(stream).arrayBuffer(), 20000, "Inflate"));
+}
+async function deflate(data){
+  if(typeof CompressionStream === "undefined") throw new Error("Browser does not support CompressionStream");
+  const stream = new Blob([data]).stream().pipeThrough(new CompressionStream("deflate"));
+  return new Uint8Array(await withTimeout(new Response(stream).arrayBuffer(), 20000, "Deflate"));
+}
+
+// ===================== PDF 解析 =====================
+function parseTrailerDict(text){
+  // 从 trailer 或 XRef 字典取 /Size /Root /Info /Prev /Index /W
+  const res = {};
+  const mSize = text.match(/\/Size\s+(\d+)/); if(mSize) res.Size = +mSize[1];
+  const mRoot = text.match(/\/Root\s+(\d+)\s+\d+\s+R/); if(mRoot) res.Root = +mRoot[1];
+  const mInfo = text.match(/\/Info\s+(\d+)\s+\d+\s+R/); if(mInfo) res.Info = +mInfo[1];
+  const mPrev = text.match(/\/Prev\s+(\d+)/); if(mPrev) res.Prev = +mPrev[1];
+  const mW = text.match(/\/W\s*\[\s*([\d\s]+)\]/); if(mW) res.W = mW[1].trim().split(/\s+/).map(Number);
+  const mIndex = text.match(/\/Index\s*\[\s*([\d\s]+)\]/); if(mIndex) res.Index = mIndex[1].trim().split(/\s+/).map(Number);
+  const mType = text.match(/\/Type\s*\/(\w+)/); if(mType) res.Type = mType[1];
+  const mLen = text.match(/\/Length\s+(\d+)(?!\s+\d+\s+R)/); if(mLen) res.Length = +mLen[1];
+  const mLenRef = text.match(/\/Length\s+(\d+)\s+\d+\s+R/); if(mLenRef) res.LengthRef = +mLenRef[1];
+  const mFilter = text.match(/\/Filter\s*\/(\w+)/); if(mFilter) res.Filter = mFilter[1];
+  const mToUni = text.match(/\/ToUnicode\s+(\d+)\s+\d+\s+R/); if(mToUni) res.ToUnicode = +mToUni[1];
+  const mContents = text.match(/\/Contents\s+(\d+)\s+\d+\s+R/); if(mContents) res.Contents = [+mContents[1]];
+  else {
+    const mc = text.match(/\/Contents\s*\[([^\]]*)\]/);
+    if(mc){ const ids=[...mc[1].matchAll(/(\d+)\s+\d+\s+R/g)].map(x=>+x[1]); if(ids.length) res.Contents = ids; }
+  }
+  const mSub = text.match(/\/Subtype\s*\/(\w+)/); if(mSub) res.Subtype = mSub[1];
+  return res;
+}
+
+// 解析对象起始位置，返回 num, dictStart, dictEnd, streamStart, streamEnd, objEnd
+function parseObjectAt(bytes, offset){
+  // 找 "N G obj"
+  let i = offset;
+  while(i<bytes.length && (bytes[i]===32||bytes[i]===10||bytes[i]===13||bytes[i]===9)) i++;
+  const head = b2s(bytes.subarray(i, Math.min(i+60, bytes.length)));
+  const hm = head.match(/^(\d+)\s+\d+\s+obj/);
+  if(!hm) return null;
+  const num = +hm[1];
+  let p = i + hm[0].length;
+  // 找字典 << ... >>（支持嵌套）
+  let dictStart=-1, dictEnd=-1;
+  while(p < bytes.length && p < i+4096){
+    if(bytes[p]===60 && bytes[p+1]===60){ dictStart=p+2; break; }
+    p++;
+  }
+  if(dictStart<0) return {num, dictStart:-1, dictEnd:-1, streamStart:-1, streamEnd:-1, objEnd:p, dict:null, dictText:""};
+  let depth=1; p=dictStart;
+  while(p<bytes.length && depth>0){
+    if(bytes[p]===60 && bytes[p+1]===60){ depth++; p+=2; continue; }
+    if(bytes[p]===62 && bytes[p+1]===62){ depth--; p+=2; if(depth===0){ dictEnd=p-2; break; } continue; }
+    // 跳过括号内字符串
+    if(bytes[p]===40){
+      let d=1; p++;
+      while(p<bytes.length && d>0){ if(bytes[p]===92) p+=2; else { if(bytes[p]===40)d++; else if(bytes[p]===41)d--; p++; } }
+      continue;
+    }
+    p++;
+  }
+  const after = p;
+  // 检查是否跟 stream
+  const tail = b2s(bytes.subarray(after, Math.min(after+20, bytes.length)));
+  const sm = tail.match(/^[\s\r\n]*stream\r?\n/);
+  if(!sm) return {num, dictStart, dictEnd, streamStart:-1, streamEnd:-1, objEnd:after,
+                  dict:parseTrailerDict(b2s(bytes.subarray(dictStart, dictEnd))),
+                  dictText:b2s(bytes.subarray(dictStart, dictEnd))};
+  let streamStart = after + sm[0].length;
+  const dictText = b2s(bytes.subarray(dictStart, dictEnd));
+  const d = parseTrailerDict(dictText);
+  let streamEnd=-1;
+  // 优先用 /Length
+  if(typeof d.Length === "number" && streamStart + d.Length <= bytes.length){
+    const chk = b2s(bytes.subarray(streamStart+d.Length, streamStart+d.Length+12));
+    if(/^[\r\n]*endstream/.test(chk)) streamEnd = streamStart + d.Length;
+  }
+  if(streamEnd<0){
+    // 找 endstream（允许数据里极小概率出现，取距离 streamStart 最近的合法位置）
+    const idx = findBytes(bytes, s2b("endstream"), streamStart);
+    if(idx>=0){
+      // 回退前面的 EOL
+      let e = idx;
+      if(bytes[e-2]===13 && bytes[e-1]===10) e-=2;
+      else if(bytes[e-1]===10 || bytes[e-1]===13) e-=1;
+      streamEnd = e;
+    }
+  }
+  const objEnd = streamEnd<0 ? streamStart : findBytes(bytes, s2b("endobj"), streamEnd) + 6;
+  return {num, dictStart, dictEnd, streamStart, streamEnd, objEnd, dict:d, dictText};
+}
+
+// 建立对象偏移表（支持 xref table 与 xref stream，含 /Prev 链）
+async function buildXref(bytes){
+  const map = new Map();
+  let xrefOffset = -1;
+  const tail = b2s(bytes.subarray(Math.max(0, bytes.length-2048)));
+  const m = [...tail.matchAll(/startxref\s+(\d+)/g)].pop();
+  if(!m) throw new Error("startxref not found");
+  xrefOffset = +m[1];
+  let cur = xrefOffset, visited = new Set(), trailer = null;
+  while(cur != null && !visited.has(cur)){
+    visited.add(cur);
+    if(cur<0 || cur>=bytes.length) break;
+    const head = b2s(bytes.subarray(cur, Math.min(cur+20, bytes.length)));
+    if(/^\s*xref/.test(head)){
+      // 经典 xref table：subsection 头为「仅两个数字 + 行尾」
+      let p = cur + head.indexOf("xref") + 4;
+      while(p<bytes.length){
+        const line = b2s(bytes.subarray(p, Math.min(p+40, bytes.length)));
+        const sub = line.match(/^[ \t\r\n]*(\d+)\s+(\d+)[ \t]*\r?\n/);
+        if(!sub) break;
+        p += sub[0].length;
+        const start=+sub[1], count=+sub[2];
+        for(let k=0;k<count;k++){
+          const entry = b2s(bytes.subarray(p, p+20)); p+=20;
+          const em = entry.match(/^(\d{10})\s+(\d{5})\s+([nf])/);
+          if(em && em[3]==="n" && !map.has(start+k)) map.set(start+k, +em[1]);
+        }
+      }
+      const trIdx = findBytes(bytes, s2b("trailer"), p);
+      const trText = trIdx<0 ? "" : b2s(bytes.subarray(trIdx, Math.min(trIdx+1000, bytes.length)));
+      trailer = parseTrailerDict(trText);
+      cur = trailer.Prev ?? null;
+    } else {
+      // xref stream
+      const obj = parseObjectAt(bytes, cur);
+      if(!obj || obj.streamStart<0) break;
+      const d = obj.dict;
+      if(d.Filter === "FlateDecode"){
+        const raw = await inflate(bytes.subarray(obj.streamStart, obj.streamEnd));
+        const W = d.W || [1,4,0], Index = d.Index || [0, d.Size||0];
+        const w1=W[0],w2=W[1],w3=W[2];
+        let pos=0;
+        for(let g=0; g+1<Index.length; g+=2){
+          const start=Index[g], count=Index[g+1];
+          for(let k=0;k<count;k++){
+            let f1=0,f2=0,f3=0;
+            for(let j=0;j<w1;j++) f1=f1*256+raw[pos++];
+            for(let j=0;j<w2;j++) f2=f2*256+raw[pos++];
+            for(let j=0;j<w3;j++) f3=f3*256+raw[pos++];
+            if(f1===1 && !map.has(start+k)) map.set(start+k, f2);
+          }
+        }
+      }
+      trailer = d;
+      cur = d.Prev ?? null;
+    }
+  }
+  if(!trailer) throw new Error("trailer not found");
+  return {map, xrefOffset, trailer};
+}
+
+// ===================== ToUnicode CMap =====================
+function parseCMap(text){
+  const cmap = new Map();
+  // bfchar
+  for(const blk of text.matchAll(/beginbfchar([\s\S]*?)endbfchar/g)){
+    for(const m of blk[1].matchAll(/<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>/g)){
+      const cid = parseInt(m[1],16), uni = parseInt(m[2],16);
+      if(!Number.isNaN(cid) && !Number.isNaN(uni)) cmap.set(cid, String.fromCharCode(uni));
+    }
+  }
+  // bfrange (单值 <src> <dst> <uni>)
+  for(const blk of text.matchAll(/beginbfrange([\s\S]*?)endbfrange/g)){
+    for(const m of blk[1].matchAll(/<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>/g)){
+      const a=parseInt(m[1],16), b=parseInt(m[2],16), u=parseInt(m[3],16);
+      for(let c=a;c<=b && c-a<65536;c++) cmap.set(c, String.fromCharCode(u + (c-a)));
+    }
+  }
+  return cmap;
+}
+
+// ===================== 内容替换核心 =====================
+function replaceLiteral(text, oldS, newS, counts){
+  const parts = text.split(oldS);
+  const n = parts.length - 1;
+  if(n){ counts.literal += n; return parts.join(newS); }
+  return text;
+}
+
+function cidHasText(text, cmaps, oldS, newS){
+  const skip = newS || "\u0000";
+  for(const m of text.matchAll(/<([0-9A-Fa-f]+)>\s*Tj/g)){
+    const hex=m[1]; if(hex.length%4) continue;
+    const cids=[]; for(let i=0;i<hex.length;i+=4) cids.push(parseInt(hex.substr(i,4),16));
+    for(const cmap of cmaps){
+      let d="", ok=true;
+      for(const c of cids){ const ch=cmap.get(c); if(ch===undefined){ ok=false; break; } d+=ch; }
+      if(ok && d.split(skip).join("").includes(oldS)) return true;
+    }
+  }
+  return false;
+}
+// 新编号可能包含旧编号（如 E1 -> E15），先剔除新编号再判断残留，避免误报
+function residualHas(text, cmaps, oldS, newS){
+  const skip = newS || "\u0000";
+  if(text.split(skip).join("").includes(oldS)) return true;
+  return cidHasText(text, cmaps, oldS, newS);
+}
+
+function pdfEscape(s){ return s.replace(/([\\()])/g, "\\$1"); }
+
+// Info 字典里的 UTF-16BE 十六进制字符串（如 /Title <FEFF0045...>）
+function replacePdfHexStrings(text, oldS, newS, counts){
+  return text.replace(/<([0-9A-Fa-f]+)>/g, (full, hex)=>{
+    if(hex.length<4 || hex.length%4) return full;
+    let body=hex, bom="";
+    if(/^FEFF/i.test(body)){ bom="FEFF"; body=body.slice(4); }
+    let s="", ok=true;
+    for(let i=0;i<body.length;i+=4){
+      const code=parseInt(body.substr(i,4),16);
+      if(code>0xFFFF){ ok=false; break; }
+      s+=String.fromCharCode(code);
+    }
+    if(!ok || !s.includes(oldS)) return full;
+    const ns=s.split(oldS).join(newS);
+    let nh=""; for(let i=0;i<ns.length;i++) nh+=ns.charCodeAt(i).toString(16).toUpperCase().padStart(4,"0");
+    counts.hex++;
+    return "<"+bom+nh+">";
+  });
+}
+
+// 找一个 WinAnsiEncoding 完整字体资源名，供子集字体缺字形时降级使用
+function findFallbackFont(objs){
+  const winAnsi = new Set();
+  for(const o of objs.values())
+    if(o.dictText && /\/Encoding\s*\/WinAnsiEncoding/.test(o.dictText)) winAnsi.add(o.num);
+  for(const o of objs.values()){
+    if(!o.dictText) continue;
+    for(const m of o.dictText.matchAll(/\/([A-Za-z0-9]+)\s+(\d+)\s+\d+\s+R/g)){
+      if(winAnsi.has(+m[2])) return m[1];
+    }
+  }
+  return null;
+}
+
+function replaceCID(text, cmaps, oldS, newS, counts, fallbackFont){
+  // 匹配 "... /FNT0 12 Tf x y Td <HEX> Tj"
+  return text.replace(/(\/([A-Za-z0-9]+)\s+[-\d.]+\s+Tf\s+[-\d.]+\s+[-\d.]+\s+Td\s+)<([0-9A-Fa-f]+)>(\s*Tj)/g,
+    (full, prefix, font, hex, suffix) => {
+    if(hex.length % 4) return full;
+    const cids = [];
+    for(let i=0;i<hex.length;i+=4) cids.push(parseInt(hex.substr(i,4),16));
+    for(const cmap of cmaps){
+      let decoded = "", ok = true;
+      for(const c of cids){ const ch = cmap.get(c); if(ch===undefined){ ok=false; break; } decoded += ch; }
+      if(!ok || !decoded.includes(oldS)) continue;
+      const newDecoded = decoded.split(oldS).join(newS);
+      const rev = new Map(); for(const [k,v] of cmap) if(!rev.has(v)) rev.set(v,k);
+      let newHex = "", ok2 = true;
+      for(const ch of newDecoded){ const c = rev.get(ch); if(c===undefined){ ok2=false; break; } newHex += c.toString(16).toUpperCase().padStart(4,"0"); }
+      if(ok2){ counts.cid++; return prefix + "<" + newHex + ">" + suffix; }
+      // 子集字体缺新字形 -> 降级为完整字体明文绘制（视觉一致，支持任意字符）
+      if(fallbackFont){
+        counts.fallback++;
+        return prefix.replace("/"+font, "/"+fallbackFont) + "(" + pdfEscape(newDecoded) + ")" + suffix;
+      }
+    }
+    return full;
+  });
+}
+
+// 一次解析 PDF，多个目标编号复用（避免 N 个目标重复解压 N 次）
+async function parsePDF(bytes){
+  const {map, xrefOffset, trailer} = await buildXref(bytes);
+  const objs = new Map();
+  for(const [num, off] of map){
+    try{
+      const o = parseObjectAt(bytes, off);
+      if(o && o.num === num) objs.set(num, o);
+    }catch(e){}
+  }
+  // 收集所有 ToUnicode CMap
+  const cmaps = [];
+  for(const o of objs.values()){
+    if(o.dict && o.dict.ToUnicode){
+      const tu = objs.get(o.dict.ToUnicode);
+      if(tu && tu.streamStart>=0){
+        try{
+          const raw = tu.dict.Filter==="FlateDecode" ? await inflate(bytes.subarray(tu.streamStart,tu.streamEnd))
+                                                      : bytes.subarray(tu.streamStart,tu.streamEnd);
+          cmaps.push(parseCMap(b2s(raw)));
+        }catch(e){}
+      }
+    }
+  }
+  // 需要检查的对象：页面 Contents、Metadata、以及文本类 FlateDecode 流
+  const target = new Set();
+  for(const o of objs.values()){
+    const d = o.dict; if(!d) continue;
+    if(d.Contents) for(const n of d.Contents) if(objs.has(n)) target.add(n);
+    if(d.Type === "Metadata" || d.Subtype === "XML") target.add(o.num);
+  }
+  if(trailer.Info && objs.has(trailer.Info)) target.add(trailer.Info);
+  for(const [num,o] of objs){
+    if(!o.dict || o.dict.Filter !== "FlateDecode" || o.streamStart<0) continue;
+    if(o.dict.Subtype === "Image" || o.dict.Type === "Font") continue;
+    if(o.dictText && /\/Length1|\/FontFile/.test(o.dictText)) continue;
+    target.add(num);
+  }
+  // 预解压 + 预转字符串（只做一次）
+  const streams = new Map();
+  for(const num of target){
+    const o = objs.get(num);
+    if(!o || o.streamStart<0) continue;
+    let raw;
+    try{
+      raw = o.dict.Filter === "FlateDecode"
+        ? await inflate(bytes.subarray(o.streamStart, o.streamEnd))
+        : bytes.subarray(o.streamStart, o.streamEnd);
+    }catch(e){ continue; }
+    if(raw.length > 12*1024*1024) continue;
+    if(!bytesHasAny(raw, ["Tj", "TJ", "xmpmeta"])) continue;
+    streams.set(num, {o, text:b2s(raw)});
+  }
+  let infoText = "";
+  if(trailer.Info && objs.has(trailer.Info)){
+    const infoObj = objs.get(trailer.Info);
+    infoText = b2s(bytes.subarray(map.get(trailer.Info), infoObj.objEnd));
+  }
+  const idMatch = b2s(bytes.subarray(Math.max(0,bytes.length-2048))).match(/\/ID\s*\[[^\]]*\]/);
+  return {bytes, map, xrefOffset, trailer, cmaps, streams, infoText,
+          fallbackFont:findFallbackFont(objs), idText: idMatch ? idMatch[0] : ""};
+}
+
+async function renderVariant(ctx, oldS, newS){
+  const {bytes, map, xrefOffset, trailer, cmaps, streams, infoText, fallbackFont, idText} = ctx;
+  const changed = {literal:0, cid:0, fallback:0, meta:0, warn:0};
+  const newObjBytes = [];
+  const newXref = new Map();
+  const addObj = (num, data) => {
+    newXref.set(num, bytes.length + newObjBytes.reduce((a,b)=>a+b.length,0));
+    newObjBytes.push(data);
+  };
+
+  for(const [num, s] of streams){
+    const o = s.o;
+    let txt = s.text, orig = txt;
+    const c0 = {literal:0, cid:0, fallback:0};
+    txt = replaceLiteral(txt, oldS, newS, c0);
+    txt = replaceCID(txt, cmaps, oldS, newS, c0, fallbackFont);
+    if(txt === orig){
+      if(cidHasText(orig, cmaps, oldS, newS)) changed.warn++;
+      continue;
+    }
+    changed.literal += c0.literal; changed.cid += c0.cid; changed.fallback += c0.fallback;
+    if(/<x:xmpmeta|<\?xpacket/.test(txt) || o.dict.Type === "Metadata" || num === trailer.Info) changed.meta++;
+    if(residualHas(txt, cmaps, oldS, newS)) changed.warn++;
+
+    const newRaw = s2b(txt);
+    const outStream = o.dict.Filter === "FlateDecode" ? await deflate(newRaw) : newRaw;
+    let dictText = o.dictText.replace(/\/Length\s+\d+\s+\d+\s+R/, "/Length " + outStream.length);
+    if(!/\/Length\s/.test(dictText)) dictText = dictText + " /Length " + outStream.length;
+    addObj(num, concatBytes([
+      s2b(`${num} 0 obj\n<<`), s2b(dictText), s2b(">>\nstream\n"),
+      outStream, s2b("\nendstream\nendobj\n")
+    ]));
+  }
+
+  // Info 字典（/Title 等 UTF-16BE 十六进制或明文字符串）
+  if(trailer.Info && infoText){
+    const cInfo = {literal:0, hex:0};
+    let newInfoText = replaceLiteral(infoText, oldS, newS, cInfo);
+    newInfoText = replacePdfHexStrings(newInfoText, oldS, newS, cInfo);
+    if(newInfoText !== infoText){
+      addObj(trailer.Info, concatBytes([s2b(newInfoText), s2b("\nendobj\n")]));
+      changed.meta++; changed.literal += cInfo.literal; changed.hex = cInfo.hex;
+    }
+  }
+
+  if(newObjBytes.length === 0) return {bytes, changed, message:"no change"};
+  // 构造增量更新段
+  const xrefStart = bytes.length + newObjBytes.reduce((a,b)=>a+b.length,0);
+  const groups = [...newXref.entries()].sort((a,b)=>a[0]-b[0]);
+  let xrefText = `\nxref\n`;
+  for(const [num, off] of groups){
+    xrefText += `${num} 1\n${String(off).padStart(10,"0")} 00000 n \n`;
+  }
+  xrefText += `trailer\n<< /Size ${trailer.Size || (Math.max(...map.keys())+1)}`;
+  if(trailer.Root) xrefText += ` /Root ${trailer.Root} 0 R`;
+  if(trailer.Info) xrefText += ` /Info ${trailer.Info} 0 R`;
+  if(idText) xrefText += ` ${idText}`;
+  xrefText += ` /Prev ${xrefOffset} >>\nstartxref\n${xrefStart}\n%%EOF\n`;
+  return {bytes: concatBytes([bytes, concatBytes(newObjBytes), s2b(xrefText)]), changed};
+}
+
+async function replacePDF(bytes, oldS, newS){
+  return renderVariant(await parsePDF(bytes), oldS, newS);
+}
+
+// ===================== DXF：字节级 ASCII 替换（保留 ANSI_1252 编码与 CRLF） =====================
+// DXF 是 group code / value 成对行；只替换文本 value 行，跳过 GUID 与句柄组码，
+// 避免误伤 $VERSIONGUID（如 {FAEB1C32-E019-...}）和实体句柄引用。
+function replaceDxfBytes(bytes, oldS, newS){
+  const oldB = s2b(oldS), newB = s2b(newS);
+  if(!oldB.length || oldB.some(c=>c>127) || newB.some(c=>c>127))
+    return {bytes, changed:{dxf:0, skip:0, note:"DXF supports ASCII IDs only"}};
+  const GUID = /^\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\}$/;
+  const HANDLE_CODES = new Set([5,105,330,331,340,341,342,350,351,360,361,430,440,450,460,470,480,481]);
+  const out = [];
+  let count=0, skip=0, pos=0, lineIdx=0, lastCode=0, lastCodeOk=false;
+  while(pos < bytes.length){
+    let end = pos;
+    while(end < bytes.length && bytes[end] !== 10 && bytes[end] !== 13) end++;
+    let eolEnd = end;
+    if(eolEnd < bytes.length){
+      if(bytes[eolEnd]===13 && bytes[eolEnd+1]===10) eolEnd += 2;
+      else eolEnd += 1;
+    }
+    const line = bytes.subarray(pos, end), eol = bytes.subarray(end, eolEnd);
+    if(lineIdx % 2 === 0){
+      lastCode = 0; lastCodeOk = true;
+      for(let i=0;i<line.length;i++){
+        const c=line[i]; if(c<48||c>57){ lastCodeOk=false; break; }
+        lastCode = lastCode*10 + (c-48);
+      }
+    }else if(line.length){
+      const hasOld = findBytes(line, oldB) >= 0;
+      if(hasOld && !(lastCodeOk && HANDLE_CODES.has(lastCode)) && !GUID.test(b2s(line).trim())){
+        let p=0; const parts=[];
+        while(true){
+          const j = findBytes(line, oldB, p);
+          if(j < 0){ parts.push(line.subarray(p)); break; }
+          parts.push(line.subarray(p, j), newB);
+          count++; p = j + oldB.length;
+        }
+        for(const q of parts) out.push(q);
+        out.push(eol);
+        pos = eolEnd; lineIdx++;
+        continue;
+      }
+      if(hasOld) skip++;
+    }
+    out.push(line, eol);
+    pos = eolEnd; lineIdx++;
+  }
+  return {bytes: concatBytes(out), changed:{dxf:count, skip}};
+}
+
+// ===================== XML：字节级 ASCII 替换（保留 iso-8859-1 / UTF-8 编码与 CRLF） =====================
+// 只替换标签间文本与属性值，跳过标签名，并保护 GUID 值
+function replaceXmlBytes(bytes, oldS, newS){
+  const oldB = s2b(oldS), newB = s2b(newS);
+  if(!oldB.length || oldB.some(c=>c>127) || newB.some(c=>c>127))
+    return {bytes, changed:{xml:0, note:"XML supports ASCII IDs only"}};
+  const GUID = /^\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\}$/;
+  function replSeg(seg, out){
+    if(GUID.test(b2s(seg).trim())) return 0;
+    let p=0, n=0;
+    while(true){
+      const j=findBytes(seg, oldB, p);
+      if(j<0){ out.push(seg.subarray(p)); break; }
+      out.push(seg.subarray(p,j), newB);
+      n++; p=j+oldB.length;
+    }
+    return n;
+  }
+  const out=[]; let count=0, i=0;
+  while(i<bytes.length){
+    if(bytes[i]===60){ // '<' 标签
+      out.push(bytes.subarray(i,i+1));
+      let j=i+1, q=0;
+      while(j<bytes.length){ const c=bytes[j]; if(q){ if(c===q) q=0; } else if(c===34||c===39) q=c; else if(c===62) break; j++; }
+      let k=i+1, quote=0;
+      while(k<j){
+        if(quote){
+          let e=k; while(e<j && bytes[e]!==quote) e++;
+          count += replSeg(bytes.subarray(k,e), out);
+          if(e<j){ out.push(bytes.subarray(e,e+1)); quote=0; k=e+1; } else k=e;
+        }else{
+          if(bytes[k]===34||bytes[k]===39){ quote=bytes[k]; }
+          out.push(bytes.subarray(k,k+1)); k++;
+        }
+      }
+      if(j<bytes.length){ out.push(bytes.subarray(j,j+1)); i=j+1; } else i=j;
+    }else{
+      let j=i; while(j<bytes.length && bytes[j]!==60) j++;
+      count += replSeg(bytes.subarray(i,j), out);
+      i=j;
+    }
+  }
+  return {bytes: concatBytes(out), changed:{xml:count}};
+}
+
+// ===================== IFC (STEP Part 21)：字节级 ASCII 替换 =====================
+// 只替换单引号字符串字面量内的编号，跳过 22 位 GlobalId GUID，保留原编码与 CRLF
+function replaceIfcBytes(bytes, oldS, newS){
+  const oldB = s2b(oldS), newB = s2b(newS);
+  if(!oldB.length || oldB.some(c=>c>127) || newB.some(c=>c>127))
+    return {bytes, changed:{ifc:0, skip:0, note:"IFC supports ASCII IDs only"}};
+  const GUID = /^[0-9A-Za-z_$]{22}$/;
+  const out=[]; let count=0, skip=0, i=0;
+  while(i<bytes.length){
+    if(bytes[i]===39){ // "'"
+      let j=i+1;
+      while(j<bytes.length){
+        if(bytes[j]===39){ if(bytes[j+1]===39){ j+=2; continue; } break; }
+        j++;
+      }
+      const seg=bytes.subarray(i+1,j);
+      const hasOld = findBytes(seg,oldB)>=0;
+      if(hasOld && !GUID.test(b2s(seg))){
+        out.push(bytes.subarray(i,i+1));
+        let p=0;
+        while(true){
+          const k=findBytes(seg,oldB,p);
+          if(k<0){ out.push(seg.subarray(p)); break; }
+          out.push(seg.subarray(p,k), newB);
+          count++; p=k+oldB.length;
+        }
+        if(j<bytes.length) out.push(bytes.subarray(j,j+1));
+        i = j<bytes.length ? j+1 : j;
+      }else{
+        if(hasOld) skip++;
+        const end = j<bytes.length ? j+1 : j;
+        out.push(bytes.subarray(i,end));
+        i=end;
+      }
+    }else{
+      out.push(bytes.subarray(i,i+1)); i++;
+    }
+  }
+  return {bytes: concatBytes(out), changed:{ifc:count, skip}};
+}
+
+// ===================== Web Worker：把文件处理移出主线程 =====================
+const WORKER_FNS = [
+  b2s, s2b, concatBytes, findBytes, bytesHasAny, withTimeout, inflate, deflate,
+  parseTrailerDict, parseObjectAt, buildXref, parseCMap, pdfEscape,
+  replacePdfHexStrings, replaceLiteral, cidHasText, residualHas,
+  findFallbackFont, replaceCID, parsePDF, renderVariant, replaceDxfBytes, replaceXmlBytes, replaceIfcBytes
+];
+const WORKER_SRC = WORKER_FNS.map(f => f.toString()).join("\n") + `
+self.onmessage = async (e) => {
+  const {id, op, buf, ctx, oldS, newS} = e.data;
+  try {
+    if (op === "parse") {
+      const parsed = await parsePDF(new Uint8Array(buf));
+      self.postMessage({id, ok:true, parsed});
+    } else if (op === "render") {
+      const r = await renderVariant(ctx, oldS, newS);
+      self.postMessage({id, ok:true, out:r.bytes, changed:r.changed});
+    } else if (op === "dxf") {
+      const r = replaceDxfBytes(new Uint8Array(buf), oldS, newS);
+      self.postMessage({id, ok:true, out:r.bytes, changed:r.changed});
+    } else if (op === "xml") {
+      const r = replaceXmlBytes(new Uint8Array(buf), oldS, newS);
+      self.postMessage({id, ok:true, out:r.bytes, changed:r.changed});
+    } else if (op === "ifc") {
+      const r = replaceIfcBytes(new Uint8Array(buf), oldS, newS);
+      self.postMessage({id, ok:true, out:r.bytes, changed:r.changed});
+    } else {
+      throw new Error("Unknown operation " + op);
+    }
+  } catch (err) {
+    self.postMessage({id, ok:false, error: err && err.message ? err.message : String(err)});
+  }
+};`;
+let worker = null, workerUrl = null, msgId = 0, pending = new Map();
+function resetWorker(){
+  if(worker) worker.terminate();
+  if(workerUrl) URL.revokeObjectURL(workerUrl);
+  pending.clear();
+  workerUrl = URL.createObjectURL(new Blob([WORKER_SRC], {type:"application/javascript"}));
+  worker = new Worker(workerUrl);
+  worker.onmessage = e => {
+    const p = pending.get(e.data.id);
+    if(p){ pending.delete(e.data.id); p.resolve(e.data); }
+  };
+  worker.onerror = e => { log(t("workerErr", {msg: e.message || t("workerRestart")}), "err"); resetWorker(); };
+}
+function callWorker(data, timeoutMs){
+  return new Promise((resolve, reject)=>{
+    if(!worker) resetWorker();
+    const id = ++msgId;
+    const timer = setTimeout(()=>{
+      pending.delete(id);
+      resetWorker();   // 直接终止卡死的 Worker，主线程立刻恢复响应
+      reject(new Error("Processing timed out (" + timeoutMs/1000 + "s), file skipped"));
+    }, timeoutMs);
+    pending.set(id, {
+      resolve: v => { clearTimeout(timer); resolve(v); },
+      reject:  v => { clearTimeout(timer); reject(v); }
+    });
+    try{ worker.postMessage(Object.assign({}, data, {id})); }
+    catch(e){ clearTimeout(timer); pending.delete(id); reject(e); }
+  });
+}
+
+// ===================== 纯 JS ZIP (store 模式，无压缩库) =====================
+const CRC_TABLE = (()=>{ const t=new Uint32Array(256);
+  for(let n=0;n<256;n++){ let c=n; for(let k=0;k<8;k++) c=(c&1)?(0xEDB88320^(c>>>1)):(c>>>1); t[n]=c>>>0; }
+  return t; })();
+function crc32(bytes){ let c=0xFFFFFFFF; for(let i=0;i<bytes.length;i++) c=CRC_TABLE[(c^bytes[i])&0xFF]^(c>>>8); return (c^0xFFFFFFFF)>>>0; }
+function u16(v){ return [v&0xFF,(v>>>8)&0xFF]; }
+function u32(v){ return [v&0xFF,(v>>>8)&0xFF,(v>>>16)&0xFF,(v>>>24)&0xFF]; }
+function zipStore(files){
+  // files: [{path, data}]
+  const locals=[], centrals=[]; let offset=0;
+  for(const f of files){
+    const name = enc.encode(f.path), data=f.data, crc=crc32(data);
+    const lh = new Uint8Array([
+      ...u32(0x04034b50), ...u16(20), ...u16(0x0800), ...u16(0), ...u16(0), ...u16(0),
+      ...u32(crc), ...u32(data.length), ...u32(data.length), ...u16(name.length), ...u16(0), ...name
+    ]);
+    locals.push(lh, data);
+    centrals.push(new Uint8Array([
+      ...u32(0x02014b50), ...u16(20), ...u16(20), ...u16(0x0800), ...u16(0), ...u16(0), ...u16(0),
+      ...u32(crc), ...u32(data.length), ...u32(data.length), ...u16(name.length), ...u16(0), ...u16(0),
+      ...u16(0), ...u16(0), ...u32(0), ...u32(offset), ...name
+    ]));
+    offset += lh.length + data.length;
+  }
+  const cd = concatBytes(centrals);
+  const eocd = new Uint8Array([
+    ...u32(0x06054b50), ...u16(0), ...u16(0), ...u16(files.length), ...u16(files.length),
+    ...u32(cd.length), ...u32(offset), ...u16(0)
+  ]);
+  return concatBytes([...locals, cd, eocd]);
+}
+function download(blob, filename){
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a"); a.href=url; a.download=filename; a.click();
+  setTimeout(()=>URL.revokeObjectURL(url), 60000);
+}
+
+// ===================== 批量流程 =====================
+function parseTargets(s){
+  const out=[];
+  for(const raw of s.split(/[,，;；\s]+/).filter(Boolean)){
+    const m = raw.match(/^(.*?)(\d+)\s*[-~]\s*(.*?)(\d+)$/);
+    if(m){
+      const p1=m[1], p2=m[3]||m[1], n1=parseInt(m[2],10), n2=parseInt(m[4],10);
+      if(p1===p2 && n2>=n1 && n2-n1<=50){
+        const w=Math.max(m[2].length,m[4].length);
+        for(let n=n1;n<=n2;n++) out.push(p1+String(n).padStart(w,"0"));
+        continue;
+      }
+    }
+    out.push(raw);
+  }
+  return [...new Set(out)];
+}
+let results = [], stopFlag = false;
+async function processFiles(fileList, isDir){
+  // 关键：FileList 是实时对象，输入框一旦清空就会变空，必须先做静态快照
+  const list = Array.from(fileList || []);
+  const oldS = $("old").value.trim();
+  const targets = parseTargets($("targets").value);
+  const keepOrig = $("keepOrig").checked;
+  if(!oldS){ log(t("noOld"),"err"); return; }
+  if(!targets.length){ log(t("noTargets"),"err"); return; }
+  if(typeof DecompressionStream === "undefined" || typeof CompressionStream === "undefined" || typeof Worker === "undefined"){
+    log(t("noApi"), "err");
+    return;
+  }
+  $("btnZip").disabled = true; $("btnStop").disabled = false;
+  $("btnStop").textContent = t("btnStop");
+  $("log").innerHTML = "";   // 每次新任务清空日志，避免多批记录混在一起误读
+  stopFlag = false; results = [];
+  resetWorker();
+  const total = list.length;
+  log(t("start", {n:total, old:oldS, targets:targets.join(", "), out:total*targets.length + (keepOrig?total:0)}), "ok");
+  if(total * targets.length > 100) log(t("manyHint"), "mut");
+  let ok=0, fail=0, pdfCount=0, dxfCount=0, xmlCount=0, ifcCount=0, outCount=0;
+  try{
+  for(let i=0;i<total;i++){
+    if(stopFlag){ log(t("stopped"), "warn"); break; }
+    const f = list[i];
+    const rel = isDir ? (f.webkitRelativePath || f.name) : f.name;
+    const parts = rel.split("/");
+    log(t("fileHead", {i:i+1, total, rel}), "mut");
+    await yieldUI();
+    try{
+      const buf = new Uint8Array(await f.arrayBuffer());
+      if(keepOrig){ results.push({path:rel, data:buf}); outCount++; }
+      const isPdf = /\.pdf$/i.test(f.name);
+      const isDxf = /\.dxf$/i.test(f.name);
+      const isXml = /\.xml$/i.test(f.name);
+      const isIfc = /\.ifc$/i.test(f.name);
+      if(isPdf) pdfCount++;
+      if(isDxf) dxfCount++;
+      if(isXml) xmlCount++;
+      if(isIfc) ifcCount++;
+      const parsed = isPdf ? await callWorker({op:"parse", buf:buf.slice()}, 60000) : null;
+      if(parsed && !parsed.ok) throw new Error(parsed.error);
+      const ctx = parsed ? parsed.parsed : null;
+      for(const newId of targets){
+        if(stopFlag) break;
+        const newPath = parts.map(seg => seg.split(oldS).join(newId)).join("/");
+        if(isPdf){
+          const res = await callWorker({op:"render", ctx, oldS, newS:newId}, 60000);
+          if(!res.ok) throw new Error(res.error);
+          results.push({path:newPath, data:res.out});
+          const c=res.changed;
+          log(t("pdf", {path:newPath, literal:c.literal, cid:c.cid, fallback:c.fallback, meta:c.meta,
+                        warn: c.warn ? t("pdfWarn", {warn:c.warn}) : ""}), c.warn ? "warn" : "ok");
+        }else if(isDxf){
+          const res = await callWorker({op:"dxf", buf:buf.slice(), oldS, newS:newId}, 60000);
+          if(!res.ok) throw new Error(res.error);
+          results.push({path:newPath, data:res.out});
+          const c=res.changed;
+          log(t("dxf", {path:newPath, n:c.dxf,
+                        skip: c.skip ? t("dxfSkip", {n:c.skip}) : "",
+                        note: c.note ? t("note", {note:c.note}) : ""}), c.note ? "warn" : "ok");
+        }else if(isXml){
+          const res = await callWorker({op:"xml", buf:buf.slice(), oldS, newS:newId}, 60000);
+          if(!res.ok) throw new Error(res.error);
+          results.push({path:newPath, data:res.out});
+          const c=res.changed;
+          log(t("xml", {path:newPath, n:c.xml,
+                        note: c.note ? t("note", {note:c.note}) : ""}), c.note ? "warn" : "ok");
+        }else if(isIfc){
+          const res = await callWorker({op:"ifc", buf:buf.slice(), oldS, newS:newId}, 60000);
+          if(!res.ok) throw new Error(res.error);
+          results.push({path:newPath, data:res.out});
+          const c=res.changed;
+          log(t("ifc", {path:newPath, n:c.ifc,
+                        skip: c.skip ? t("ifcSkip", {n:c.skip}) : "",
+                        note: c.note ? t("note", {note:c.note}) : ""}), c.note ? "warn" : "ok");
+        }else{
+          results.push({path:newPath, data:buf});
+          if(newPath!==rel) log(`  → ${newPath}`, "mut");
+        }
+        outCount++;
+        await yieldUI();
+      }
+      ok++;
+    }catch(e){
+      log(t("err", {rel, msg:e.message}), "err"); fail++;
+    }
+    await yieldUI();
+  }
+  }catch(e){
+    log(t("fatal", {msg: e && e.message ? e.message : String(e)}), "err");
+    fail++;
+  }finally{
+    $("btnStop").disabled = true;
+    log(t("done", {ok, out:outCount, pdf:pdfCount, dxf:dxfCount, xml:xmlCount, ifc:ifcCount, targets:targets.length, fail}), fail?"warn":"ok");
+    $("btnZip").disabled = results.length===0;
+  }
+}
+
+$("inDir").onchange = e => { const fs = Array.from(e.target.files || []); e.target.value=""; if(fs.length) processFiles(fs, true); };
+$("inFiles").onchange = e => { const fs = Array.from(e.target.files || []); e.target.value=""; if(fs.length) processFiles(fs, false); };
+$("btnDir").onclick = ()=>$("inDir").click();
+$("btnFiles").onclick = ()=>$("inFiles").click();
+$("drop").onclick = ()=>$("inFiles").click();
+$("drop").ondragover = e => { e.preventDefault(); $("drop").classList.add("over"); };
+$("drop").ondragleave = ()=>$("drop").classList.remove("over");
+$("drop").ondrop = e => { e.preventDefault(); $("drop").classList.remove("over");
+  const fs = Array.from(e.dataTransfer.files || []); if(fs.length) processFiles(fs, false); };
+$("btnStop").onclick = ()=>{ stopFlag = true; resetWorker(); $("btnStop").textContent = t("btnStopped"); $("btnStop").disabled = true; };
+$("btnZip").onclick = ()=>{
+  $("btnZip").disabled = true;
+  log(t("zipPacking"), "mut");
+  setTimeout(()=>{
+    try{
+      const blob = new Blob([zipStore(results)], {type:"application/zip"});
+      download(blob, "copies_" + ($("targets").value || "E02").replace(/[\\/:*?"<>|,\s]+/g,"_") + ".zip");
+      log(t("zipStarted"), "ok");
+    }catch(e){ log(t("zipFail", {msg:e.message}), "err"); }
+    $("btnZip").disabled = false;
+  }, 30);
+};
+function checkLen(){
+  const a=$("old").value.trim().length;
+  const ts=parseTargets($("targets").value);
+  const bad=ts.filter(x=>x.length!==a);
+  $("lenBadge").textContent = !ts.length ? t("lenEmpty")
+    : bad.length ? t("lenBad", {list:bad.slice(0,3).join(","), a})
+                 : t("lenOk", {n:ts.length});
+  $("lenBadge").style.color = (ts.length && !bad.length) ? "var(--ok)" : "var(--warn)";
+}
+$("old").oninput = $("targets").oninput = checkLen;
+checkLen();
+</script>
+</body>
+</html>
